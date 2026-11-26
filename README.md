@@ -1,4 +1,6 @@
-# embodied-data-pipeline
+# lerobot-qc-pipeline
+
+> **Why profile demos before training**: Dropped camera timestamps, irregular control intervals, and teleop outlier spikes quietly wreck action-chunking policies (ACT/BC/VLA) long before loss curves look suspicious. This pipeline checks episode timing, resamples trajectories to a fixed control rate, and flags `k×MAD` spikes before dataset export.
 
 **示教数据从「一堆文件」到「能训练的数据集」。**
 *From raw demonstration logs to a trainable dataset, with the quality numbers written down.*
@@ -74,6 +76,11 @@ python pipeline/quality.py --data data --target-hz 30  # 重采样 + 剔除 → 
 > 诚实标注：仓库内的 `data/` 是**合成数据**（`pipeline/make_synthetic.py` 生成），
 > `reports/` 里的两份报告也是基于合成数据跑出来的，用来证明流水线能跑通；
 > 真实示教数据、剔除率依据与 BC 成功率待补。真实数据到位后，报告由脚本重新生成，不手改。
+
+## 相关
+
+- [nav2-mission-fsm](https://github.com/cccjj55/nav2-mission-fsm) — ROS 2 Humble 仓储自主导航与解耦任务状态机
+- [sim-claims-ledger](https://github.com/cccjj55/sim-claims-ledger) — 具身仿真吞吐与硬件声明核验账本
 
 ## License
 
