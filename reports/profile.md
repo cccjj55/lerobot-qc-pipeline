@@ -1,27 +1,27 @@
-# Dataset profile / 数据画像
+# Dataset profile
 
-> 本报告使用合成轨迹。
+> This report uses synthetic episodes.
 
-| 指标 | 值 |
+| Metric | Value |
 | --- | --- |
-| episode 数 | 3 |
-| 总帧数 | 600 |
-| 总时长 | 20.3 s |
-| 单条平均时长 | 6.8 s |
-| 采样频率（中位数） | 30.1 Hz |
-| dt P50 / P99 | 33.2 / 44.0 ms |
-| 长间隔（dt > 2.5×单条中位数） | 1 |
+| Episodes | 3 |
+| Frames | 600 |
+| Total duration | 20.3 s |
+| Mean episode duration | 6.8 s |
+| Rate from median interval | 30.1 Hz |
+| Interval P50 / P99 | 33.2 / 44.0 ms |
+| Gaps above 2.5 times the episode median | 1 |
 
-## 动作分布 / action statistics
+## Action statistics
 
-| dim | mean | std | min | max |
+| Dimension | Mean | Std. dev. | Min | Max |
 | --- | --- | --- | --- | --- |
 | 0 | 0.0469 | 0.2190 | -0.2665 | 1.6961 |
 | 1 | -0.0131 | 0.0738 | -0.1218 | 0.1201 |
 | 2 | -0.0071 | 0.0416 | -0.0907 | 0.0577 |
 
-## 长间隔定位（帧号从 0 开始）
+## Recording gaps (zero-based frame indices)
 
-- episode_000.jsonl 帧 161 → 162，5.4708–5.8975 s，相隔 426.7 ms
+- `episode_000.jsonl` frames 161 → 162, 5.4708–5.8975 s (426.7 ms)
 
-长间隔提示采样时间异常，无法单凭时间戳确认丢帧数量。
+Long intervals indicate irregular sampling. Timestamps alone cannot establish the number of missing frames.

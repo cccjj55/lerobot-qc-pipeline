@@ -124,14 +124,14 @@ def main() -> None:
 
     overall = total_removed / total_in if total_in else 0.0
     lines = [
-        '# Quality report / 质检报告',
+        '# Quality report',
         '',
-        f'- 目标频率：{args.target_hz:g} Hz',
-        f'- 剔除规则：分段按维度计算绝对动作差分，超过其中位数 + {args.k:g} × 缩放 MAD',
-        f'- 合计：重采样 {total_in:,} 帧 → 保留 {total_out:,} 帧，'
-        f'剔除 {total_removed:,} 帧（{overall * 100:.2f}%）',
+        f'- Target rate of {args.target_hz:g} Hz',
+        f'- Remove frames with an absolute action difference above the median + {args.k:g} × scaled MAD for that dimension and segment.',
+        f'- {total_in:,} resampled frames, {total_out:,} retained, '
+        f'{total_removed:,} removed ({overall * 100:.2f}%)',
         '',
-        '| episode | 原始帧 | 重采样后 | 保留 | 剔除率 | 触发维度 |',
+        '| Episode | Input | Resampled | Retained | Removed (%) | Flags by dimension |',
         '| --- | --- | --- | --- | --- | --- |',
     ]
     for name, raw, resampled_n, kept_n, rate, dims in rows:
@@ -139,12 +139,12 @@ def main() -> None:
         lines.append(f'| {name} | {raw} | {resampled_n} | {kept_n} | {rate * 100:.2f}% | {dims_text} |')
     lines += [
         '',
-        '> 采样长间隔处分段处理。筛除后保留时间戳，输出不再保证等间隔。',
-        '> 真实项目里应当抽样人工复核，而不是全信脚本。',
+        '> The pipeline splits episodes at recording gaps. Retained timestamps can be unevenly spaced.',
+        '> Review flagged actions against the original recordings.',
     ]
 
     if args.synthetic:
-        lines[2:2] = ['> 本报告使用合成轨迹。', '']
+        lines[2:2] = ['> This report uses synthetic episodes.', '']
     report = Path(args.report)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text('\n'.join(lines) + '\n', encoding='utf-8')

@@ -1,16 +1,16 @@
-# Quality report / 质检报告
+# Quality report
 
-> 本报告使用合成轨迹。
+> This report uses synthetic episodes.
 
-- 目标频率：30 Hz
-- 剔除规则：分段按维度计算绝对动作差分，超过其中位数 + 6 × 缩放 MAD
-- 合计：重采样 599 帧 → 保留 587 帧，剔除 12 帧（2.00%）
+- Target rate of 30 Hz
+- Remove frames with an absolute action difference above the median + 6 × scaled MAD for that dimension and segment.
+- 599 resampled frames, 587 retained, 12 removed (2.00%)
 
-| episode | 原始帧 | 重采样后 | 保留 | 剔除率 | 触发维度 |
+| Episode | Input | Resampled | Retained | Removed (%) | Flags by dimension |
 | --- | --- | --- | --- | --- | --- |
 | episode_000.jsonl | 200 | 201 | 195 | 2.99% | dim0×6 |
 | episode_001.jsonl | 200 | 199 | 199 | 0.00% | - |
 | episode_002.jsonl | 200 | 199 | 193 | 3.02% | dim0×6 |
 
-> 采样长间隔处分段处理。筛除后保留时间戳，输出不再保证等间隔。
-> 真实项目里应当抽样人工复核，而不是全信脚本。
+> The pipeline splits episodes at recording gaps. Retained timestamps can be unevenly spaced.
+> Review flagged actions against the original recordings.

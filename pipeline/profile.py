@@ -79,21 +79,21 @@ def analyse(data_dir: Path) -> dict:
 
 def to_markdown(info: dict) -> str:
     lines = [
-        '# Dataset profile / 数据画像',
+        '# Dataset profile',
         '',
-        '| 指标 | 值 |',
+        '| Metric | Value |',
         '| --- | --- |',
-        f"| episode 数 | {info['episodes']} |",
-        f"| 总帧数 | {info['frames']:,} |",
-        f"| 总时长 | {info['total_duration_s']:.1f} s |",
-        f"| 单条平均时长 | {info['duration_mean_s']:.1f} s |",
-        f"| 采样频率（中位数） | {info['hz_median']:.1f} Hz |",
-        f"| dt P50 / P99 | {info['dt_p50_ms']:.1f} / {info['dt_p99_ms']:.1f} ms |",
-        f"| 长间隔（dt > 2.5×单条中位数） | {info['gaps']} |",
+        f"| Episodes | {info['episodes']} |",
+        f"| Frames | {info['frames']:,} |",
+        f"| Total duration | {info['total_duration_s']:.1f} s |",
+        f"| Mean episode duration | {info['duration_mean_s']:.1f} s |",
+        f"| Rate from median interval | {info['hz_median']:.1f} Hz |",
+        f"| Interval P50 / P99 | {info['dt_p50_ms']:.1f} / {info['dt_p99_ms']:.1f} ms |",
+        f"| Gaps above 2.5 times the episode median | {info['gaps']} |",
         '',
-        '## 动作分布 / action statistics',
+        '## Action statistics',
         '',
-        '| dim | mean | std | min | max |',
+        '| Dimension | Mean | Std. dev. | Min | Max |',
         '| --- | --- | --- | --- | --- |',
     ]
     for s in info['action_stats']:
@@ -101,10 +101,10 @@ def to_markdown(info: dict) -> str:
             f"| {s['dim']} | {s['mean']:.4f} | {s['std']:.4f} | {s['min']:.4f} | {s['max']:.4f} |"
         )
     if info['events']:
-        lines.extend(['', '## 长间隔定位（帧号从 0 开始）', ''])
+        lines.extend(['', '## Recording gaps (zero-based frame indices)', ''])
         for name, index, start, end, dt in info['events']:
-            lines.append(f'- {name} 帧 {index-1} → {index}，{start:.4f}–{end:.4f} s，相隔 {dt*1000:.1f} ms')
-    lines.extend(['', '长间隔提示采样时间异常，无法单凭时间戳确认丢帧数量。'])
+            lines.append(f'- `{name}` frames {index-1} → {index}, {start:.4f}–{end:.4f} s ({dt*1000:.1f} ms)')
+    lines.extend(['', 'Long intervals indicate irregular sampling. Timestamps alone cannot establish the number of missing frames.'])
     return '\n'.join(lines)
 
 
@@ -118,7 +118,7 @@ def main() -> None:
     info = analyse(Path(args.data))
     text = to_markdown(info)
     if args.synthetic:
-        text = text.replace('\n', '\n\n> 本报告使用合成轨迹。\n', 1)
+        text = text.replace('\n', '\n\n> This report uses synthetic episodes.\n', 1)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + '\n', encoding='utf-8')

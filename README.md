@@ -1,25 +1,29 @@
-# 机器人示教轨迹质检 · Demonstration QC
+# Robot demonstration quality checks
 
-**示教回放中有 426.7 ms 没有记录，能直接插值补上吗？** 假设操作员正遥控机械臂把零件放入周转箱，这段空白可能跨越抓取或释放。流水线先定位空白，分段重采样，再列出需要回看的动作跳变。
+This Python pipeline checks timestamps, splits robot demonstrations at recording gaps, and flags abrupt action changes. In a synthetic recording it found a **426.7 ms gap** between frames 161 and 162. In a teleoperated pick-and-place task, interpolating across a gap that long could hide a grasp or release.
 
-![合成轨迹 episode 000 的时间间隔与动作曲线。阴影覆盖 426.7 ms 的采样空白，红点为六个待复核时刻](reports/episode_audit.png)
+![Episode 000 with a 426.7 ms gap and six action samples flagged for review](reports/episode_audit.png)
 
-[数据卡](dataset_card.md) · [采样间隔报告](reports/profile.md) · [分段质检报告](reports/quality.md) · [被标记帧和时间戳](reports/flags.json)
+[Reproduce the audit](#reproduce-the-audit) · [Dataset card](dataset_card.md) · [Sampling report](reports/profile.md) · [Filtering report](reports/quality.md) · [Flagged samples](reports/flags.json)
 
-## 这批数据发生了什么
+## Audit results
 
-固定 seed 7 生成 **3 条合成轨迹、600 帧**。图中第 1 条轨迹从第 161 帧到 162 帧相隔 426.7 ms，约为全体帧间隔中位数 33.2 ms 的 13 倍。时间戳只能提示录制异常，不能确定具体丢了几帧。
+The [generator](pipeline/make_synthetic.py) produces three episodes with 600 frames in total using seed 7. The gap spans 5.4708–5.8975 s, about 13 times the dataset's median interval of 33.2 ms. Timestamps alone cannot establish how many frames were lost.
 
-| 阶段 | 我实现的检查 | 示例输出 |
+| Stage | Check | Result |
 | --- | --- | --- |
-| [输入验证](pipeline/episode.py) | 拒绝重复或倒序时间戳、非有限数值、空向量和维度变化，定位到文件与行 | 3 条轨迹进入后续处理 |
-| [采样诊断](pipeline/profile.py) | 按单条轨迹间隔中位数的 2.5 倍筛查长间隔 | 1 处分段，5.4708–5.8975 s |
-| [分段重采样](pipeline/quality.py) | 只在连续片段内用 30 Hz 时间网格插值，结束位置不外推 | 599 个采样点 |
-| [动作复核](reports/flags.json) | 逐维计算绝对一阶差分，超过其中位数加 6 倍缩放 MAD 的帧单独标记 | 筛出 12 帧（2.00%），保留 587 帧 |
+| [Input validation](pipeline/episode.py) | Reject repeated or decreasing timestamps, nonfinite values, empty vectors and dimension changes. Report the file and line. | 3 episodes accepted |
+| [Gap detection](pipeline/profile.py) | Split when an interval exceeds 2.5 times the episode median. | 1 split |
+| [Resampling](pipeline/quality.py) | Interpolate at 30 Hz within each segment and stop at the last available timestamp. | 599 samples |
+| [Action screening](reports/flags.json) | Flag absolute first differences above the median plus six scaled median absolute deviations, per segment and dimension. | 12 flagged (2.00%), 587 retained |
 
-**筛除后的时间戳不再等间隔。** 动作跳变可能来自真实快速操作，单个尖峰也可能影响相邻帧。先回看被标记片段，再决定修复、切分或丢弃。这里没有生成 LeRobot 标准数据集，也没有用实机或训练结果验证效果。
+Filtering leaves irregular timestamps. Fast movements can trigger the detector, and a single spike can affect adjacent samples. Review the original segment before correcting, splitting or discarding it.
 
-## 从仓库根目录复现
+The example uses synthetic JSONL. It does not export a standard LeRobot dataset or evaluate hardware or training performance.
+
+## Reproduce the audit
+
+Run from the repository root with a fresh input directory.
 
 ```bash
 python -m pip install pytest matplotlib
@@ -30,11 +34,11 @@ python -m pipeline.audit_example
 python -m pytest tests -q
 ```
 
-前两份报告分别来自输入目录的画像与质检。最后的[绘图脚本](pipeline/audit_example.py)在内存中重新生成固定样例，写出图和标记清单。14 项测试覆盖异常输入、长间隔、零 MAD、时间边界和非法采样率。
+The profile and quality reports read the input directory. The [plot script](pipeline/audit_example.py) recreates the seeded example in memory and writes the chart and flagged samples. The 14 tests cover malformed input, gaps, zero MAD, time boundaries and invalid sample rates.
 
-## 使用自己的日志
+## Audit recorded episodes
 
-每条轨迹一个 `episode_*.jsonl`，每行包含秒级时间戳与定长数值向量。质检输出只保留这三个字段。请保留原始录制，另选输出目录。
+Use one `episode_*.jsonl` file per episode. Each row needs a timestamp in seconds and fixed-length observation and action vectors. The output retains only these three fields. Preserve the raw logs in a separate directory.
 
 ```json
 {"t": 1.2333, "obs": [0.12, -0.03, 0.44, 0.01, 0.0, 0.98], "action": [0.31, -0.02, 0.05]}
@@ -45,4 +49,4 @@ python pipeline/profile.py --data recordings --out review/profile.md
 python pipeline/quality.py --data recordings --out review/episodes --report review/quality.md
 ```
 
-[相关项目 · 仓储任务与 UR5e 拣选回归](https://github.com/cccjj55/nav2-mission-fsm)
+[Warehouse navigation and UR5e picking tests](https://github.com/cccjj55/nav2-mission-fsm)

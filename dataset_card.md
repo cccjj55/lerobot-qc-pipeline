@@ -1,16 +1,16 @@
-# 数据卡 · 合成示教轨迹
+# Synthetic demonstration dataset
 
-本样例用于检查 JSONL 解析、异常时间间隔和动作差分检测。数值由[合成生成器](pipeline/make_synthetic.py)生成，未采集真人示教、摄像头或实机数据。
+These JSONL episodes exercise timestamp validation, gap detection and action screening. The [generator](pipeline/make_synthetic.py) produces all values without human demonstrations, cameras or robot hardware.
 
-| 项目 | 定义 |
+| Field | Definition |
 | --- | --- |
-| 生成参数 | seed 7，顺序生成 3 条轨迹，每条 200 帧 |
-| 原始时长 | 合计 20.3 s，采样间隔中位数 33.2 ms |
-| 时间 | `t` 为每条轨迹内严格递增的秒数 |
-| 观测 | `obs` 包含两个周期信号、随机游走的偏航变量、线性进度及两个常数 |
-| 动作 | `action` 包含两个带噪声的周期信号以及缩放后的偏航变量，未做物理标定 |
-| 扰动 | 采样抖动、随机长间隔和第一动作维度中的随机尖峰 |
+| Generation | Seed 7, three consecutive episodes of 200 frames each |
+| Timing | 20.3 s total, 33.2 ms median sampling interval |
+| `t` | Strictly increasing time in seconds within each episode |
+| `obs` | Two periodic signals, a yaw random walk, linear progress and two constants |
+| `action` | Two noisy periodic signals and a scaled yaw value, without physical calibration |
+| Perturbations | Sampling jitter, random gaps and spikes in the first action dimension |
 
-依据[时间报告](reports/profile.md)，第 1 条记录中出现一次长间隔。分段后独立插值，不跨空白连接动作。每段每维的阈值是绝对动作差分的中位数加 6 倍缩放 MAD，缩放因子为 1.4826。
+The [sampling report](reports/profile.md) identifies one gap in the first episode. The pipeline interpolates each continuous segment independently. For each action dimension and segment, it flags absolute first differences above their median plus six scaled median absolute deviations. The MAD scale factor is 1.4826.
 
-在 [599 个网格点中筛出 12 个](reports/quality.md)，每一帧的时间和向量见[复核清单](reports/flags.json)。这些点没有人工真值标注。示例只验证处理行为，不支持训练准确率、真实漏检率或机器人任务成功率结论。
+The [filtering report](reports/quality.md) lists 12 flagged samples out of 599. The [review file](reports/flags.json) records their timestamps and vectors. There are no human labels. These checks measure pipeline behavior only. They cannot establish training accuracy, missed detection rates on real logs or task success.
