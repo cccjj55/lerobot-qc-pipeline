@@ -1,87 +1,48 @@
-# lerobot-qc-pipeline
+# 机器人示教轨迹质检 · Demonstration QC
 
-> **Why profile demos before training**: Dropped camera timestamps, irregular control intervals, and teleop outlier spikes quietly wreck action-chunking policies (ACT/BC/VLA) long before loss curves look suspicious. This pipeline checks episode timing, resamples trajectories to a fixed control rate, and flags `k×MAD` spikes before dataset export.
+**示教回放中有 426.7 ms 没有记录，能直接插值补上吗？** 假设操作员正遥控机械臂把零件放入周转箱，这段空白可能跨越抓取或释放。流水线先定位空白，分段重采样，再列出需要回看的动作跳变。
 
-**示教数据从「一堆文件」到「能训练的数据集」。**
-*From raw demonstration logs to a trainable dataset, with the quality numbers written down.*
+![合成轨迹 episode 000 的时间间隔与动作曲线。阴影覆盖 426.7 ms 的采样空白，红点为六个待复核时刻](reports/episode_audit.png)
 
-具身数据的真正难点不是采集，是**你凭什么相信这批数据**。这个仓库把三件事做成流水线：
+[数据卡](dataset_card.md) · [采样间隔报告](reports/profile.md) · [分段质检报告](reports/quality.md) · [被标记帧和时间戳](reports/flags.json)
 
-```
-profile  →  clean  →  dataset card
-（画像）    （重采样/剔除）  （可发布的数据卡）
-```
+## 这批数据发生了什么
 
----
+固定 seed 7 生成 **3 条合成轨迹、600 帧**。图中第 1 条轨迹从第 161 帧到 162 帧相隔 426.7 ms，约为全体帧间隔中位数 33.2 ms 的 13 倍。时间戳只能提示录制异常，不能确定具体丢了几帧。
 
-## 结果一览 / At a glance
+| 阶段 | 我实现的检查 | 示例输出 |
+| --- | --- | --- |
+| [输入验证](pipeline/episode.py) | 拒绝重复或倒序时间戳、非有限数值、空向量和维度变化，定位到文件与行 | 3 条轨迹进入后续处理 |
+| [采样诊断](pipeline/profile.py) | 按单条轨迹间隔中位数的 2.5 倍筛查长间隔 | 1 处分段，5.4708–5.8975 s |
+| [分段重采样](pipeline/quality.py) | 只在连续片段内用 30 Hz 时间网格插值，结束位置不外推 | 599 个采样点 |
+| [动作复核](reports/flags.json) | 逐维计算绝对一阶差分，超过其中位数加 6 倍缩放 MAD 的帧单独标记 | 筛出 12 帧（2.00%），保留 587 帧 |
 
-| 项 | 现在 |
-| --- | --- |
-| 管线 | `profile`（画像）→ 重采样到 30 Hz → MAD 动作差分剔除 → `dataset_card.md` |
-| 实测 | 3 episodes / 600 帧 / 30.1 Hz，剔除率 2.12%（**合成数据**，用于验证管线本身） |
-| CI | 每次 push 跑完整管线（生成 → 画像 → 质检），产物缺失就红 |
-| 设计取舍 | 先重采样再清洗（否则阈值随录制帧率漂移）；阈值用 MAD 而非固定上限（尺度自适应） |
-| 待补 | 真实示教 20 条、LeRobot 导出、BC baseline 成功率 |
+**筛除后的时间戳不再等间隔。** 动作跳变可能来自真实快速操作，单个尖峰也可能影响相邻帧。先回看被标记片段，再决定修复、切分或丢弃。这里没有生成 LeRobot 标准数据集，也没有用实机或训练结果验证效果。
 
----
-
-## 快速开始
+## 从仓库根目录复现
 
 ```bash
-python pipeline/make_synthetic.py --n-episodes 5      # 生成合成数据（用于自测）
-python pipeline/profile.py --data data               # 数据画像 → reports/profile.md
-python pipeline/quality.py --data data --target-hz 30  # 重采样 + 剔除 → clean/
+python -m pip install pytest matplotlib
+python pipeline/make_synthetic.py --data data --n-episodes 3 --frames 200 --seed 7
+python pipeline/profile.py --data data --synthetic
+python pipeline/quality.py --data data --target-hz 30 --k 6 --out clean --synthetic
+python -m pipeline.audit_example
+python -m pytest tests -q
 ```
 
-## 数据格式
+前两份报告分别来自输入目录的画像与质检。最后的[绘图脚本](pipeline/audit_example.py)在内存中重新生成固定样例，写出图和标记清单。14 项测试覆盖异常输入、长间隔、零 MAD、时间边界和非法采样率。
 
-一条轨迹一个 JSONL 文件，每行一帧：
+## 使用自己的日志
+
+每条轨迹一个 `episode_*.jsonl`，每行包含秒级时间戳与定长数值向量。质检输出只保留这三个字段。请保留原始录制，另选输出目录。
 
 ```json
 {"t": 1.2333, "obs": [0.12, -0.03, 0.44, 0.01, 0.0, 0.98], "action": [0.31, -0.02, 0.05]}
 ```
 
-`t` 为秒（单调递增），`obs` / `action` 为定长向量。选择 JSONL 是因为**人可读、可 diff**；
-真实项目里应换成 Parquet / LeRobot 格式（见"路线"）。
+```bash
+python pipeline/profile.py --data recordings --out review/profile.md
+python pipeline/quality.py --data recordings --out review/episodes --report review/quality.md
+```
 
-## 两个脚本各自解决什么
-
-| 脚本 | 回答的问题 | 输出 |
-| --- | --- | --- |
-| `profile.py` | 这批数据多少条、多长、频率多少、动作分布如何、有没有丢帧 | `reports/profile.md` |
-| `quality.py` | 重采样到多少 Hz、剔除哪些帧、剔除率多少、为什么 | `clean/*.jsonl` + `reports/quality.md` |
-
-**关键设计**：剔除规则是**基于动作差分的中位数绝对偏差（MAD）**，不是拍脑袋的阈值上限。
-理由：动作幅值随任务变化，固定阈值会在大动作任务上误删；MAD 是尺度自适应的。
-
-## 指标口径
-
-| 指标 | 定义 |
-| --- | --- |
-| `gaps` | `dt > 2.5 × median(dt)` 的次数（丢帧/卡顿） |
-| `resample_rate` | 目标控制频率（默认 30 Hz，可按策略频率调整） |
-| `removal_rate` | 剔除帧数 / 重采样后帧数 |
-| `outlier_reason` | 动作差分超 `k×MAD`（默认 k=6） |
-
-## 状态
-
-- [x] 合成数据生成器（自测用）
-- [x] 画像脚本（episode 数 / 时长 / 频率 / 动作分布 / 丢帧）
-- [x] 质检脚本（重采样 + MAD 剔除 + 报告）
-- [ ] LeRobot 格式导出
-- [ ] 真实示教数据（20 条）与 BC baseline 的成功率对照
-- [ ] 剔除率 vs 成功率的敏感性曲线
-
-> 诚实标注：仓库内的 `data/` 是**合成数据**（`pipeline/make_synthetic.py` 生成），
-> `reports/` 里的两份报告也是基于合成数据跑出来的，用来证明流水线能跑通；
-> 真实示教数据、剔除率依据与 BC 成功率待补。真实数据到位后，报告由脚本重新生成，不手改。
-
-## 相关
-
-- [nav2-mission-fsm](https://github.com/cccjj55/nav2-mission-fsm) — ROS 2 Humble 仓储自主导航与解耦任务状态机
-- [sim-claims-ledger](https://github.com/cccjj55/sim-claims-ledger) — 具身仿真吞吐与硬件声明核验账本
-
-## License
-
-MIT
+[相关项目 · 仓储任务与 UR5e 拣选回归](https://github.com/cccjj55/nav2-mission-fsm)

@@ -1,33 +1,17 @@
-"""Resample to a fixed control rate, drop label outliers, write a quality report.
-
-Two decisions worth defending in an interview:
-
-1. **Resample before cleaning.** The recorder's rate is not the policy's rate.
-   Cleaning on the raw timestamps means the outlier threshold depends on how
-   fast the recorder happened to run that day.
-2. **Threshold from MAD, not a fixed limit.** Action magnitude differs per task,
-   so a fixed cap either deletes good data (large motions) or keeps bad data
-   (small motions). MAD of the first difference is scale free.
-
-    python pipeline/quality.py --data data --target-hz 30 --out clean
-"""
-
+"""Resample continuous segments and screen action spikes before review."""
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from pathlib import Path
 
 
-def load_episode(path: Path) -> list[dict]:
-    frames = []
-    with open(path, encoding='utf-8') as fh:
-        for line in fh:
-            line = line.strip()
-            if line:
-                frames.append(json.loads(line))
-    return frames
+if __package__:
+    from .episode import load_dataset, load_episode, gaps
+else:
+    from episode import load_dataset, load_episode, gaps
 
 
 def scaled_mad(values: list[float]) -> float:
@@ -40,10 +24,14 @@ def scaled_mad(values: list[float]) -> float:
 
 def resample(frames: list[dict], target_hz: float) -> list[dict]:
     """Linear-interpolate obs/action onto a uniform grid."""
-    keys = [k for k in frames[0] if k != 't']
+    if not math.isfinite(target_hz) or target_hz <= 0:
+        raise ValueError('target_hz must be positive')
+    if len(frames) < 2:
+        return frames[:]
+    keys = ('obs', 'action')
     t0, t1 = frames[0]['t'], frames[-1]['t']
-    n = max(2, int(round((t1 - t0) * target_hz)) + 1)
-    grid = [t0 + i / target_hz for i in range(n)]
+    n = math.floor((t1 - t0) * target_hz + 1e-9) + 1
+    grid = [min(t1, t0 + i / target_hz) for i in range(n)]
 
     out, j = [], 0
     for t in grid:
@@ -52,7 +40,7 @@ def resample(frames: list[dict], target_hz: float) -> list[dict]:
         a, b = frames[j], frames[j + 1]
         span = b['t'] - a['t']
         w = 0.0 if span <= 0 else min(1.0, max(0.0, (t - a['t']) / span))
-        row = {'t': round(t, 6)}
+        row = {'t': t}
         for key in keys:
             row[key] = [round(av + (bv - av) * w, 6) for av, bv in zip(a[key], b[key])]
         out.append(row)
@@ -60,7 +48,7 @@ def resample(frames: list[dict], target_hz: float) -> list[dict]:
 
 
 def drop_outliers(frames: list[dict], k: float) -> tuple[list[dict], dict]:
-    """Flag frames whose action first-difference exceeds k * scaled MAD."""
+    """Flag frames whose action first-difference exceeds median + k * scaled MAD."""
     if len(frames) < 3:
         return frames, {'removed': 0, 'dims': {}}
 
@@ -71,7 +59,7 @@ def drop_outliers(frames: list[dict], k: float) -> tuple[list[dict], dict]:
     for d in range(dims):
         column = [row[d] for row in diffs]
         mad = scaled_mad(column)
-        thresholds.append(k * mad if mad > 0 else float('inf'))
+        thresholds.append(statistics.median(column) + k * mad)
 
     keep, removed_per_dim = [], {d: 0 for d in range(dims)}
     keep.append(frames[0])
@@ -90,6 +78,22 @@ def drop_outliers(frames: list[dict], k: float) -> tuple[list[dict], dict]:
     }
 
 
+def process(frames, target_hz, k):
+    # Never interpolate across a detected recording gap.
+    if not math.isfinite(k) or k <= 0:
+        raise ValueError('k must be positive')
+    boundaries = [0] + [i for i, _ in gaps(frames)] + [len(frames)]
+    grid, kept, counts = [], [], {}
+    for left, right in zip(boundaries, boundaries[1:]):
+        segment = resample(frames[left:right], target_hz)
+        valid, info = drop_outliers(segment, k)
+        grid.extend(segment)
+        kept.extend(valid)
+        for d, n in info['dims'].items():
+            counts[d] = counts.get(d, 0) + n
+    return grid, kept, {'removed': len(grid) - len(kept), 'dims': counts}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--data', default='data')
@@ -97,18 +101,17 @@ def main() -> None:
     ap.add_argument('--report', default='reports/quality.md')
     ap.add_argument('--target-hz', type=float, default=30.0)
     ap.add_argument('--k', type=float, default=6.0, help='MAD multiplier')
+    ap.add_argument('--synthetic', action='store_true', help='label synthetic input in the report')
     args = ap.parse_args()
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     rows, total_in, total_out, total_removed = [], 0, 0, 0
-    for path in sorted(Path(args.data).glob('episode_*.jsonl')):
-        frames = load_episode(path)
-        if len(frames) < 3:
-            continue
-        resampled = resample(frames, args.target_hz)
-        kept, info = drop_outliers(resampled, args.k)
+    if Path(args.data).resolve() == out_dir.resolve():
+        raise ValueError('output must differ from input')
+    for path, frames in load_dataset(Path(args.data)).items():
+        resampled, kept, info = process(frames, args.target_hz, args.k)
         with open(out_dir / path.name, 'w', encoding='utf-8', newline='\n') as fh:
             for frame in kept:
                 fh.write(json.dumps(frame, ensure_ascii=False) + '\n')
@@ -124,7 +127,7 @@ def main() -> None:
         '# Quality report / 质检报告',
         '',
         f'- 目标频率：{args.target_hz:g} Hz',
-        f'- 剔除规则：动作一阶差分 > {args.k:g} × 缩放 MAD',
+        f'- 剔除规则：分段按维度计算绝对动作差分，超过其中位数 + {args.k:g} × 缩放 MAD',
         f'- 合计：重采样 {total_in:,} 帧 → 保留 {total_out:,} 帧，'
         f'剔除 {total_removed:,} 帧（{overall * 100:.2f}%）',
         '',
@@ -136,10 +139,12 @@ def main() -> None:
         lines.append(f'| {name} | {raw} | {resampled_n} | {kept_n} | {rate * 100:.2f}% | {dims_text} |')
     lines += [
         '',
-        '> 判读：剔除率突然升高通常有三种原因——标注错误、录制丢帧、或该段动作本身是快速切换。',
+        '> 采样长间隔处分段处理。筛除后保留时间戳，输出不再保证等间隔。',
         '> 真实项目里应当抽样人工复核，而不是全信脚本。',
     ]
 
+    if args.synthetic:
+        lines[2:2] = ['> 本报告使用合成轨迹。', '']
     report = Path(args.report)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text('\n'.join(lines) + '\n', encoding='utf-8')

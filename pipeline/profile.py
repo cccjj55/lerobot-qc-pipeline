@@ -9,19 +9,14 @@ action space look like, and how often did the recorder drop frames.
 from __future__ import annotations
 
 import argparse
-import json
 import statistics
 from pathlib import Path
 
 
-def load_episode(path: Path) -> list[dict]:
-    frames = []
-    with open(path, encoding='utf-8') as fh:
-        for line in fh:
-            line = line.strip()
-            if line:
-                frames.append(json.loads(line))
-    return frames
+if __package__:
+    from .episode import load_dataset, load_episode, gaps
+else:
+    from episode import load_dataset, load_episode, gaps
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -56,21 +51,16 @@ def describe_action(episodes: list[list[dict]]) -> list[dict]:
 
 
 def analyse(data_dir: Path) -> dict:
-    paths = sorted(data_dir.glob('episode_*.jsonl'))
-    episodes = [load_episode(p) for p in paths]
-    episodes = [ep for ep in episodes if ep]
-
-    durations, dts, gaps = [], [], 0
+    episodes = load_dataset(data_dir)
+    durations, dts, events = [], [], []
     total_frames = 0
-    for ep in episodes:
+    for path, ep in episodes.items():
+        for i, dt in gaps(ep):
+            events.append((path.name, i, ep[i-1]['t'], ep[i]['t'], dt))
         ts = [f['t'] for f in ep]
         durations.append(ts[-1] - ts[0])
         total_frames += len(ep)
-        step_dts = [b - a for a, b in zip(ts, ts[1:]) if b > a]
-        dts.extend(step_dts)
-        if step_dts:
-            threshold = 2.5 * statistics.median(step_dts)
-            gaps += sum(1 for d in step_dts if d > threshold)
+        dts.extend(b - a for a, b in zip(ts, ts[1:]))
 
     median_dt = statistics.median(dts) if dts else 0.0
     return {
@@ -81,8 +71,9 @@ def analyse(data_dir: Path) -> dict:
         'hz_median': round(1.0 / median_dt, 1) if median_dt else 0.0,
         'dt_p50_ms': round(percentile(dts, 50) * 1e3, 1),
         'dt_p99_ms': round(percentile(dts, 99) * 1e3, 1),
-        'gaps': gaps,
-        'action_stats': describe_action(episodes),
+        'gaps': len(events),
+        'events': events,
+        'action_stats': describe_action(list(episodes.values())),
     }
 
 
@@ -98,7 +89,7 @@ def to_markdown(info: dict) -> str:
         f"| 单条平均时长 | {info['duration_mean_s']:.1f} s |",
         f"| 采样频率（中位数） | {info['hz_median']:.1f} Hz |",
         f"| dt P50 / P99 | {info['dt_p50_ms']:.1f} / {info['dt_p99_ms']:.1f} ms |",
-        f"| 丢帧事件（dt > 2.5×P50） | {info['gaps']} |",
+        f"| 长间隔（dt > 2.5×单条中位数） | {info['gaps']} |",
         '',
         '## 动作分布 / action statistics',
         '',
@@ -109,9 +100,11 @@ def to_markdown(info: dict) -> str:
         lines.append(
             f"| {s['dim']} | {s['mean']:.4f} | {s['std']:.4f} | {s['min']:.4f} | {s['max']:.4f} |"
         )
-    lines.append('')
-    lines.append('> 判读：std 接近 0 的维度说明该维几乎不动（可能是死通道）；'
-                 'min/max 明显超出物理范围说明有错误标签。')
+    if info['events']:
+        lines.extend(['', '## 长间隔定位（帧号从 0 开始）', ''])
+        for name, index, start, end, dt in info['events']:
+            lines.append(f'- {name} 帧 {index-1} → {index}，{start:.4f}–{end:.4f} s，相隔 {dt*1000:.1f} ms')
+    lines.extend(['', '长间隔提示采样时间异常，无法单凭时间戳确认丢帧数量。'])
     return '\n'.join(lines)
 
 
@@ -119,10 +112,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--data', default='data')
     ap.add_argument('--out', default='reports/profile.md')
+    ap.add_argument('--synthetic', action='store_true', help='label synthetic input in the report')
     args = ap.parse_args()
 
     info = analyse(Path(args.data))
     text = to_markdown(info)
+    if args.synthetic:
+        text = text.replace('\n', '\n\n> 本报告使用合成轨迹。\n', 1)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + '\n', encoding='utf-8')
